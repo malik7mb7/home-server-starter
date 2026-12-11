@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-11
+
 ### Added
 
 - `compose.yaml` with Caddy (HTTPS) and Syncthing, an optional `photos` profile with Immich, and a `backup` profile with restic. Every port binds to `BIND_IP` (127.0.0.1 or a Tailscale IP); exact image versions; health checks; `no-new-privileges`.
@@ -17,8 +19,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `scripts/restore-test.sh` compares the number of files in each source with the count from the backup, and restores and checks one file per source.
 - Checker: reads override files, `COMPOSE_FILE` and shell variables the way Compose does; new rules `compose-override`, `compose-several-files`, `compose-include`, `compose-extends`, `env-from-shell`, `protection-off`, `tailscale-socket`, `tailscale-socket-file`, `secret-default`, `one-shot`, `one-shot-invalid` and `backup-offsite-sftp`.
 - `.github/workflows/server.yml`: runs `docker compose config` for every profile, starts Caddy and Syncthing, and runs a real backup and restore test on GitHub Actions.
-
 - `scripts/syncthing-password.sh`: sets the Syncthing web interface login with `syncthing generate`, reading the password without showing it.
+- The checker reads `privileged`, `healthcheck.disable`, `read_only` and `x-one-shot` as true also when written as a string (`"true"`, `yes`, `on`) or set from a variable, as Compose does. `privileged: "true"` and `privileged: ${PRIV}` used to pass.
+- `scripts/backup.sh` and `scripts/restore-test.sh` stop at once when the node command cannot be found, and name cron's short PATH as the likely cause. The crontab examples in both guides start with a `PATH=` line.
+- CI runs the tests on Ubuntu, Windows and macOS.
+- `scripts/restore-test.sh` counts files in subfolders too (`restic ls --recursive`) and tests every source folder: `docker compose run` gets no standard input, so it cannot read the rest of the loop's input.
+- The restore test accepts up to 2 missing files as well as up to 10%, because Syncthing's database files change during a backup; a source with files that comes back empty always fails.
+- The Server workflow proves the Syncthing login the way the web page signs in (`/rest/noauth/auth/password`, then the session cookie and the `X-CSRF-Token-<id>` header), because Basic auth alone is refused on `/rest` with "CSRF Error" (403).
 
 ### Changed
 
@@ -30,11 +37,3 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `init` writes `.env` in one step, refuses duplicate keys, and accepts Tailscale IPv6 addresses in brackets.
 - The `.gitignore` check honours `!` lines.
 - The off-site example is a restic rest-server with `--append-only`, not SFTP.
-
-### Fixed
-
-- The setup guide's `syncthing cli config gui ...` commands fail in the official image, because `STGUIADDRESS` is set there and the CLI then asks for `--gui-address` and `--gui-apikey`. Replaced by `scripts/syncthing-password.sh`. Found by the Server workflow.
-- `scripts/restore-test.sh` counted only the top level of each source folder: `restic ls` lists subfolders only with `--recursive`.
-- `scripts/restore-test.sh` tested only the first source folder: `docker compose run` read the rest of the loop's input. The scripts now give it no standard input.
-- The restore test accepts up to 2 missing files as well as up to 10%, because Syncthing's database files change during a backup; a source with files that comes back empty always fails.
-- Server workflow: the Syncthing login is now proven the way the web page signs in (`/rest/noauth/auth/password`, then the session cookie and the `X-CSRF-Token-<id>` header). Basic auth alone is refused on `/rest` with "CSRF Error" (403). Syncthing behind Caddy was not affected: with `SYNCTHING_GUI_ADDRESS=0.0.0.0:8384`, Syncthing skips its host check.

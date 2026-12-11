@@ -41,7 +41,7 @@ export function stripComment(text) {
 }
 
 function splitLines(text) {
-  const raw = text.replace(/^﻿/, "").split(/\r\n|\r|\n/);
+  const raw = text.replace(/^\uFEFF/, "").split(/\r\n|\r|\n/);
   return raw.map((line, i) => {
     const m = line.match(/^( *)(.*)$/);
     const rest = m[2];

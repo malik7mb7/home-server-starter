@@ -221,3 +221,30 @@ test("Server workflow: the Syncthing login is set and proven the ways Syncthing 
   const names = steps.map((s) => s.name ?? "");
   assert.ok(names.indexOf("Backup with real restic, then the restore test") > names.indexOf(step.name));
 });
+
+test("privileged and a disabled health check are found when written as strings or variables", (t) => {
+  const compose = [
+    "services:",
+    "  a:",
+    "    image: caddy:2.11.9-alpine",
+    "    restart: unless-stopped",
+    '    user: "1000:1000"',
+    '    privileged: "true"',
+    '    security_opt: ["no-new-privileges:true"]',
+    "    healthcheck:",
+    '      test: ["CMD", "true"]',
+    "  b:",
+    "    image: caddy:2.11.9-alpine",
+    "    restart: unless-stopped",
+    '    user: "1000:1000"',
+    "    privileged: ${PRIV}",
+    '    security_opt: ["no-new-privileges:true"]',
+    "    healthcheck:",
+    '      disable: "true"',
+    "",
+  ].join("\n");
+  const dir = project(t, { ".env": "PRIV=true\n", ".gitignore": ".env\nsecrets/\n", "compose.yaml": compose });
+  const r = runChecks({ dir, skipState: true });
+  assert.deepEqual(byId(r.findings, "privileged").map((f) => f.service).sort(), ["a", "b"]);
+  assert.deepEqual(byId(r.findings, "healthcheck-disabled").map((f) => f.service), ["b"]);
+});

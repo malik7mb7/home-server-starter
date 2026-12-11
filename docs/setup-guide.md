@@ -212,9 +212,12 @@ An S3-compatible bucket with object lock is another good choice. `sftp:` reposit
 2. Schedule it. Immich writes a database dump every night at 02:00 into `UPLOAD_LOCATION/backups`, so run the backup after that. In root's crontab (`sudo crontab -e`):
 
    ```cron
+   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
    0 3 * * * /path/to/home-server-starter/scripts/backup.sh >> /path/to/home-server-starter/state/backup.log 2>&1
    0 5 1 * * /path/to/home-server-starter/scripts/restore-test.sh >> /path/to/home-server-starter/state/restore-test.log 2>&1
    ```
+
+Cron starts jobs with a short PATH (often only `/usr/bin:/bin`), so the `PATH=` line is needed. Check that it holds the folder of `command -v node`; if node is somewhere else (for example nvm), add its folder, or set `NODE=/full/path/to/node` at the top of the crontab. When node cannot be found, the scripts stop at once and say so.
 
 Each backup runs `restic check` before it removes old snapshots, so a damaged repository keeps everything it has.
 

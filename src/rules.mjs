@@ -4,7 +4,7 @@
 
 import { posix } from "node:path";
 import { classifyAddress } from "./ip.mjs";
-import { parsePort, parseImage, tagPinning, parseVolume, environmentPairs, asList } from "./compose.mjs";
+import { parsePort, parseImage, tagPinning, parseVolume, environmentPairs, asList, isTrue, isFalse } from "./compose.mjs";
 
 export const SEVERITIES = ["error", "warn", "info"];
 
@@ -86,7 +86,7 @@ export function checkService(name, raw, svc, ctx = { vars: new Map() }) {
   }
   // x-one-shot marks a job that scripts start with "docker compose run", such as the
   // backup. It is accepted only for such jobs, and it is always reported.
-  const oneShotAsked = svc["x-one-shot"] === true;
+  const oneShotAsked = isTrue(svc["x-one-shot"]);
   const oneShot = oneShotAsked && asList(svc.profiles).length > 0 && !asList(svc.ports).length &&
     (svc.restart === undefined || svc.restart === null || svc.restart === "no");
   if (oneShot) {
@@ -162,7 +162,7 @@ export function checkService(name, raw, svc, ctx = { vars: new Map() }) {
   }
 
   // Privileges.
-  if (svc.privileged === true) {
+  if (isTrue(svc.privileged)) {
     add("privileged", "error", "runs privileged, which gives it full control of the host",
       "Remove privileged: true. Add only the one capability or device it really needs.");
   }
@@ -248,9 +248,9 @@ export function checkService(name, raw, svc, ctx = { vars: new Map() }) {
     if (!hc || typeof hc !== "object") {
       add("healthcheck-missing", "warn", "has no health check, so a stuck service looks healthy",
         "Add a healthcheck that calls the service's own health endpoint.");
-    } else if (hc.disable === true || (Array.isArray(hc.test) && String(hc.test[0]).toUpperCase() === "NONE")) {
+    } else if (isTrue(hc.disable) || (Array.isArray(hc.test) && String(hc.test[0]).toUpperCase() === "NONE")) {
       add("healthcheck-disabled", "warn", "turns its health check off", "Remove disable: true, or write a working test.");
-    } else if (hc.test === undefined && hc.disable === false) {
+    } else if (hc.test === undefined && isFalse(hc.disable)) {
       add("healthcheck-from-image", "info", "uses the health check built into its image", "Nothing to do.");
     }
     if (!svc.restart) {

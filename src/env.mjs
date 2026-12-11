@@ -12,7 +12,7 @@ export function parseEnvFile(text) {
   const vars = new Map();
   const lines = new Map();
   const problems = [];
-  const rows = text.replace(/^﻿/, "").split(/\r\n|\r|\n/);
+  const rows = text.replace(/^\uFEFF/, "").split(/\r\n|\r|\n/);
   for (let i = 0; i < rows.length; i++) {
     const line = rows[i].trim();
     if (!line || line.startsWith("#")) continue;

@@ -214,9 +214,12 @@ restic -r /path/to/rest-server/data/home forget --host home-server --keep-daily 
 2. جدوِلها. يكتب Immich نسخة من قاعدة بياناته كل ليلة الساعة 02:00 في `UPLOAD_LOCATION/backups`، لذا اجعل النسخ الاحتياطي بعدها. في جدول مهام المدير (`sudo crontab -e`):
 
    ```cron
+   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
    0 3 * * * /path/to/home-server-starter/scripts/backup.sh >> /path/to/home-server-starter/state/backup.log 2>&1
    0 5 1 * * /path/to/home-server-starter/scripts/restore-test.sh >> /path/to/home-server-starter/state/restore-test.log 2>&1
    ```
+
+يبدأ cron المهام بمتغير PATH قصير (غالباً `/usr/bin:/bin` فقط)، لذا يلزم سطر `PATH=`. تحقّق من أنه يتضمن مجلد الأمر `command -v node`؛ فإن كان node في مكان آخر (مثل nvm)، فأضف مجلده، أو اكتب `NODE=/full/path/to/node` في أعلى جدول المهام. وإذا لم يُعثر على node، يتوقف السكربتان فوراً ويذكران السبب.
 
 وتنفّذ كل نسخة `restic check` قبل حذف اللقطات القديمة، فيحتفظ المستودع التالف بكل ما فيه.
 

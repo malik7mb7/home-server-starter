@@ -97,7 +97,7 @@ export function parseVolume(entry) {
       type,
       source: String(entry.source ?? ""),
       target: String(entry.target ?? ""),
-      readOnly: entry.read_only === true,
+      readOnly: isTrue(entry.read_only),
     };
   }
   const text = String(entry ?? "");
@@ -138,6 +138,18 @@ export function environmentPairs(env) {
 }
 
 /** A list in Compose may also be written as a single string. */
+/**
+ * A Compose boolean. A quoted value ("true") or one that comes from a variable (${PRIV}) is a
+ * string after parsing, and Compose reads it as a boolean too, so the strings count as well.
+ */
+export function isTrue(value) {
+  return value === true || value === 1 || (typeof value === "string" && /^(?:true|yes|y|on|1)$/i.test(value.trim()));
+}
+
+export function isFalse(value) {
+  return value === false || value === 0 || (typeof value === "string" && /^(?:false|no|n|off|0)$/i.test(value.trim()));
+}
+
 export function asList(value) {
   if (value === undefined || value === null) return [];
   return Array.isArray(value) ? value : [value];

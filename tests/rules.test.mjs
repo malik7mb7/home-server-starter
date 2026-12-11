@@ -190,3 +190,13 @@ test("env_file pointing at .env is noted", () => {
 test("a service that is not a mapping", () => {
   assert.deepEqual(ids("nope"), ["error:service-invalid"]);
 });
+
+test("true written as a string, or coming from a variable, counts as true", () => {
+  for (const value of ["true", "True", "yes", "on", "1", " TRUE "]) {
+    assert.deepEqual(ids({ ...good(), privileged: value }), ["error:privileged"], JSON.stringify(value));
+    assert.deepEqual(ids({ ...good(), healthcheck: { disable: value } }), ["warn:healthcheck-disabled"], JSON.stringify(value));
+  }
+  for (const value of ["false", "no", "off", "0", ""]) assert.deepEqual(ids({ ...good(), privileged: value }), [], JSON.stringify(value));
+  const job = { ...good(), healthcheck: undefined, restart: undefined, ports: [], profiles: ["backup"], "x-one-shot": "true" };
+  assert.deepEqual(ids(job), ["info:one-shot"]);
+});

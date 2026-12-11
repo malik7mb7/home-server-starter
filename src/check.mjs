@@ -7,7 +7,7 @@ import { join, resolve, isAbsolute, posix } from "node:path";
 import { parseYaml, YamlError } from "./yaml.mjs";
 import { parseEnvFile, interpolateTree } from "./env.mjs";
 import { checkService, SEVERITIES, SECRET_NAME } from "./rules.mjs";
-import { parseVolume, asList, parseImage } from "./compose.mjs";
+import { parseVolume, asList, parseImage, isTrue } from "./compose.mjs";
 import { classifyAddress } from "./ip.mjs";
 
 /** The file names Compose looks for, in its order of preference. It uses only the first one found. */
@@ -281,7 +281,7 @@ export function runChecks(options = {}) {
     } else {
       const dataSources = [];
       for (const [name, svc] of Object.entries(services)) {
-        if (svc && svc["x-one-shot"] === true) continue;
+        if (svc && isTrue(svc["x-one-shot"])) continue;
         for (const v of asList(svc?.volumes).map(parseVolume)) {
           if (v.type === "bind" && v.source.startsWith("/") && !v.readOnly) dataSources.push({ name, source: posix.normalize(v.source) });
         }

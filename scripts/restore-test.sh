@@ -27,6 +27,10 @@ CHECK_SUBSET="${CHECK_SUBSET:-5%}"
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 fail() { log "FAILED: $*"; exit 1; }
 
+# Cron starts jobs with a short PATH, which often does not include node.
+command -v "$NODE" >/dev/null 2>&1 ||
+  fail "the node command \"$NODE\" was not found. Cron starts jobs with a short PATH: set PATH at the top of the crontab, or NODE to the full path of node."
+
 [ -f .env ] || fail ".env is missing. Run: node bin/home-server.mjs init"
 [ -s secrets/restic_password ] || fail "secrets/restic_password is missing. Run: node bin/home-server.mjs init"
 [ -s state/canary.txt ] || fail "state/canary.txt is missing. Run scripts/backup.sh first."

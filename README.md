@@ -13,7 +13,7 @@ Many home server guides open ports on the router, use `latest` images, and keep 
 - **Backups that are proven.** restic keeps a copy on a second disk and an append-only copy in another place (3-2-1). A restore test restores real files and compares them with the originals. A backup stops if a disk is not mounted, instead of saving an empty folder.
 - **A checker that runs before anything starts.** `node bin/home-server.mjs check` reads the Compose files, `.env`, secrets, `.gitignore` and the Caddyfile, and reports open ports, moving image tags, weak secrets and missing backups. It has no dependencies and connects to nothing.
 
-> **Status:** version 0.1.0. **Not yet run on a real home server.** Docker is not used by the local tests. The [Server workflow](.github/workflows/server.yml) on GitHub Actions runs the real thing and passes: `docker compose config` for every profile, Caddy and Syncthing healthy behind HTTPS, the Syncthing login, a real restic backup and restore test, and a backup that stops when the backup disk is not mounted. Immich is only checked with `docker compose config`, and Caddy's Tailscale certificates and a real rest-server are not covered. Read [Limits](#limits) before you rely on it.
+> **Status:** version 0.1.0. **Not yet run on a real home server.** Docker is not used by the local tests. The [Server workflow](.github/workflows/server.yml) on GitHub Actions runs the real thing and passes: `docker compose config` for every profile, Caddy and Syncthing healthy behind HTTPS, the Syncthing login, a real restic backup and restore test, and a backup that stops when the backup disk is not mounted. Immich is only checked with `docker compose config`, and Caddy's Tailscale certificates and a real rest-server are not covered. The local tests pass in CI on Ubuntu, Windows and macOS with Node.js 22 and 24. Read [Limits](#limits) before you rely on it.
 
 ## Requirements
 
@@ -309,7 +309,7 @@ sudo ./scripts/restore-test.sh
 
 ## The checker's rules
 
-The checker has about 60 rules. Each has a stable id and a severity: **error** fails the check, **warn** fails it only with `--strict`, and **info** is a note. In short:
+The checker has about 70 rules. Each has a stable id and a severity: **error** fails the check, **warn** fails it only with `--strict`, and **info** is a note. In short:
 
 - **Files:** override files that Compose loads on its own, several default files, `include:` and `extends:`, variables from the shell that win over `.env`.
 - **Ports:** no address or `0.0.0.0`, public addresses, home network addresses, the host network.

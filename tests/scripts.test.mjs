@@ -289,3 +289,13 @@ test("syncthing-password.sh refuses a short password, a bad user name, and stops
   assert.equal(stop.status, 1);
   assert.deepEqual(calls2(), ["compose stop syncthing"]);
 });
+
+test("a node command that cannot be found stops both scripts first, with the PATH hint", { skip }, (t) => {
+  const { run, calls } = setup(t);
+  for (const script of ["backup.sh", "restore-test.sh"]) {
+    const r = run(script, { NODE: "no-such-node-command" });
+    assert.equal(r.status, 1, script);
+    assert.match(r.stdout, /FAILED: the node command "no-such-node-command" was not found\. Cron starts jobs with a short PATH: set PATH at the top of the crontab, or NODE to the full path of node\./, script);
+  }
+  assert.deepEqual(calls(), []);
+});
