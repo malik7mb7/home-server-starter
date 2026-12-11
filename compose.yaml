@@ -1,0 +1,294 @@
+# home-server-starter: Compose file. Needs Docker Engine 28 or later.
+#
+# Default services: caddy (HTTPS) and syncthing (file sync).
+# Profile "photos": Immich (immich-server, immich-machine-learning, redis, database).
+# Profile "backup": restic jobs, started by scripts/backup.sh and scripts/restore-test.sh.
+#
+# Every published port binds to ${BIND_IP} from .env: 127.0.0.1 (this computer only)
+# or this server's Tailscale IP (only your own devices). Nothing is opened on the
+# router. Check this file with: node bin/home-server.mjs check
+#
+# Data folders are mounted with create_host_path: false. If a disk is not mounted,
+# the service does not start, instead of writing into an empty folder on the
+# system disk. Create the folders once, as the setup guide shows.
+
+name: home-server
+
+services:
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    # A fixed user that is not root. Tailscale gives it HTTPS certificates and
+    # nothing else (TS_PERMIT_CERT_UID=10443 in /etc/default/tailscaled).
+    user: "10443:10443"
+    ports:
+      - "${BIND_IP:?set BIND_IP in .env}:443:443"
+      - "${BIND_IP:?set BIND_IP in .env}:8443:8443"
+    environment:
+      SERVER_NAME: ${SERVER_NAME:?set SERVER_NAME in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - type: bind
+        source: ${CADDY_DIR:?set CADDY_DIR in .env}/data
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CADDY_DIR:?set CADDY_DIR in .env}/config
+        target: /config
+        bind:
+          create_host_path: false
+      # The folder, not the socket file: tailscaled makes a new socket file when it restarts.
+      - type: bind
+        source: /var/run/tailscale
+        target: /var/run/tailscale
+        read_only: true
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    # The caddy program in the image is marked to need NET_BIND_SERVICE, so it must
+    # stay allowed. The user is not root and does not get it; port 443 works because
+    # of the setting below.
+    cap_add:
+      - NET_BIND_SERVICE
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 0
+    security_opt:
+      - "no-new-privileges:true"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 1m
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  syncthing:
+    image: syncthing/syncthing:2.2.0
+    hostname: home-server
+    restart: unless-stopped
+    x-root-reason: the image's entrypoint starts as root, then switches to the user in PUID and PGID
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-Etc/UTC}
+      # The web interface listens only inside the container until you have set a
+      # user name and password (see the setup guide). Then set
+      # SYNCTHING_GUI_ADDRESS=0.0.0.0:8384 in .env, so that Caddy can reach it.
+      STGUIADDRESS: ${SYNCTHING_GUI_ADDRESS:-127.0.0.1:8384}
+    ports:
+      - "${BIND_IP:?set BIND_IP in .env}:22000:22000/tcp"
+      - "${BIND_IP:?set BIND_IP in .env}:22000:22000/udp"
+    volumes:
+      - type: bind
+        source: ${SYNC_DIR:?set SYNC_DIR in .env}
+        target: /var/syncthing
+        bind:
+          create_host_path: false
+    security_opt:
+      - "no-new-privileges:true"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fkLsS -m 2 127.0.0.1:8384/rest/noauth/health | grep -q OK || exit 1"]
+      interval: 1m
+      timeout: 10s
+      retries: 3
+
+  immich-server:
+    profiles: ["photos"]
+    image: ghcr.io/immich-app/immich-server:${IMMICH_VERSION:?set IMMICH_VERSION in .env}
+    restart: unless-stopped
+    x-root-reason: the official Immich Compose file runs it as root
+    environment:
+      DB_HOSTNAME: database
+      DB_USERNAME: ${DB_USERNAME:-postgres}
+      # Anyone who can run "docker inspect" can read this. Keep the docker group empty.
+      DB_PASSWORD: ${DB_PASSWORD:?run node bin/home-server.mjs init}
+      DB_DATABASE_NAME: ${DB_DATABASE_NAME:-immich}
+      REDIS_HOSTNAME: redis
+      TZ: ${TZ:-Etc/UTC}
+    volumes:
+      - type: bind
+        source: ${UPLOAD_LOCATION:?set UPLOAD_LOCATION in .env}
+        target: /data
+        bind:
+          create_host_path: false
+      - /etc/localtime:/etc/localtime:ro
+    networks:
+      - default
+      - immich-internal
+    security_opt:
+      - "no-new-privileges:true"
+    depends_on:
+      redis:
+        condition: service_healthy
+      database:
+        condition: service_healthy
+    healthcheck:
+      disable: false
+
+  # Needs the default network: it downloads its models from the internet.
+  immich-machine-learning:
+    profiles: ["photos"]
+    image: ghcr.io/immich-app/immich-machine-learning:${IMMICH_VERSION:?set IMMICH_VERSION in .env}
+    restart: unless-stopped
+    x-root-reason: the official Immich Compose file runs it as root
+    volumes:
+      - model-cache:/cache
+    security_opt:
+      - "no-new-privileges:true"
+    healthcheck:
+      disable: false
+
+  # The database and redis are only on an internal network: no route to the
+  # internet, and only immich-server can reach them.
+  redis:
+    profiles: ["photos"]
+    image: docker.io/valkey/valkey:9@sha256:418652cfb58ef879d4978c33553735d7147016032d5aefaa14c828e611eb9dfd
+    restart: unless-stopped
+    x-root-reason: the image's entrypoint switches to its own valkey user
+    networks:
+      - immich-internal
+    security_opt:
+      - "no-new-privileges:true"
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG || exit 1"]
+      interval: 1m
+      timeout: 10s
+      retries: 3
+
+  database:
+    profiles: ["photos"]
+    image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23
+    restart: unless-stopped
+    x-root-reason: the image's entrypoint switches to its own postgres user
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?run node bin/home-server.mjs init}
+      POSTGRES_USER: ${DB_USERNAME:-postgres}
+      POSTGRES_DB: ${DB_DATABASE_NAME:-immich}
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+    volumes:
+      - type: bind
+        source: ${DB_DATA_LOCATION:?set DB_DATA_LOCATION in .env}
+        target: /var/lib/postgresql/data
+        bind:
+          create_host_path: false
+    networks:
+      - immich-internal
+    shm_size: 128mb
+    security_opt:
+      - "no-new-privileges:true"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\" || exit 1"]
+      interval: 1m
+      timeout: 10s
+      retries: 3
+      start_period: 1m
+
+  # restic reads the data folders (read-only) and writes the backup repository.
+  # It must read files owned by other users, so it keeps DAC_OVERRIDE, and CHOWN
+  # and FOWNER so that a restore can set owners and times again.
+  # scripts/backup.sh checks first that the backup disk is mounted and that no
+  # source folder is missing or empty (node bin/home-server.mjs preflight).
+  backup:
+    profiles: ["backup"]
+    image: restic/restic:0.20.0
+    hostname: home-server
+    x-one-shot: true
+    x-root-reason: it must read files that belong to every service
+    environment:
+      RESTIC_REPOSITORY: /repo
+      RESTIC_PASSWORD_FILE: /run/secrets/restic_password
+      RESTIC_CACHE_DIR: /cache
+    secrets:
+      - restic_password
+    volumes:
+      - type: bind
+        source: ${SYNC_DIR:?set SYNC_DIR in .env}
+        target: /source/syncthing
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${UPLOAD_LOCATION:?set UPLOAD_LOCATION in .env}
+        target: /source/photos
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./state:/source/state:ro
+      - type: bind
+        source: ${BACKUP_REPO_LOCAL:?set BACKUP_REPO_LOCAL in .env}
+        target: /repo
+        bind:
+          create_host_path: false
+      - ./restore-test:/restore
+      - restic-cache:/cache
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
+      - CHOWN
+      - FOWNER
+    security_opt:
+      - "no-new-privileges:true"
+
+  # The same job for the off-site repository. "restic copy --no-lock" reads the
+  # local repository (RESTIC_FROM_REPOSITORY, mounted read-only) without writing a
+  # lock file into it, and writes to BACKUP_REPO_OFFSITE. Best: a rest-server with
+  # --append-only, so this server can add snapshots but never delete them.
+  # Credentials for the off-site repository go in secrets/offsite.env (optional).
+  backup-offsite:
+    profiles: ["backup"]
+    image: restic/restic:0.20.0
+    hostname: home-server
+    x-one-shot: true
+    x-root-reason: it must write restored files with their owners during a restore test
+    environment:
+      RESTIC_REPOSITORY: ${BACKUP_REPO_OFFSITE:-}
+      RESTIC_PASSWORD_FILE: /run/secrets/restic_password
+      RESTIC_FROM_REPOSITORY: /repo-local
+      RESTIC_FROM_PASSWORD_FILE: /run/secrets/restic_password
+      RESTIC_CACHE_DIR: /cache
+    env_file:
+      - path: ./secrets/offsite.env
+        required: false
+    secrets:
+      - restic_password
+    volumes:
+      - type: bind
+        source: ${BACKUP_REPO_LOCAL:?set BACKUP_REPO_LOCAL in .env}
+        target: /repo-local
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./restore-test:/restore
+      - restic-cache:/cache
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
+      - CHOWN
+      - FOWNER
+    security_opt:
+      - "no-new-privileges:true"
+
+networks:
+  default:
+  immich-internal:
+    internal: true
+
+volumes:
+  model-cache:
+  restic-cache:
+
+secrets:
+  restic_password:
+    file: ./secrets/restic_password

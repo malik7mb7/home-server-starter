@@ -1,0 +1,128 @@
+name: Server
+
+# Runs the real thing on a GitHub runner with Docker: "docker compose config" for
+# every profile, Caddy and Syncthing started and healthy, and a backup and restore
+# test with real restic containers. Immich is only validated with "config": its
+# images are several gigabytes.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Docker Engine 28 or later
+        run: |
+          docker version
+          major="$(docker version --format '{{.Server.Version}}' | cut -d. -f1)"
+          [ "$major" -ge 28 ]
+
+      - name: A made-up server folder
+        run: |
+          SRV="$RUNNER_TEMP/srv"
+          echo "SRV=$SRV" >> "$GITHUB_ENV"
+          node bin/home-server.mjs init --bind-ip 127.0.0.1 --server-name localhost
+          mkdir -p "$SRV/syncthing" "$SRV/photos/library" "$SRV/postgres" "$SRV/disk/restic" "$SRV/offsite"
+          sudo install -d -m 700 -o 10443 -g 10443 "$SRV/caddy/data" "$SRV/caddy/config"
+          touch "$SRV/disk/.home-server-backup-disk"
+          printf 'made-up photo %s\n' 1 2 3 > "$SRV/photos/library/IMG_0001.jpg"
+          printf 'made-up photo\n' > "$SRV/photos/library/IMG_0002.jpg"
+          sed -i \
+            -e "s#^CADDY_DIR=.*#CADDY_DIR=$SRV/caddy#" \
+            -e "s#^SYNC_DIR=.*#SYNC_DIR=$SRV/syncthing#" \
+            -e "s#^UPLOAD_LOCATION=.*#UPLOAD_LOCATION=$SRV/photos#" \
+            -e "s#^DB_DATA_LOCATION=.*#DB_DATA_LOCATION=$SRV/postgres#" \
+            -e "s#^BACKUP_REPO_LOCAL=.*#BACKUP_REPO_LOCAL=$SRV/disk/restic#" \
+            -e "s#^BACKUP_REPO_OFFSITE=.*#BACKUP_REPO_OFFSITE=/offsite#" \
+            -e "s#^PUID=.*#PUID=$(id -u)#" -e "s#^PGID=.*#PGID=$(id -g)#" \
+            .env
+          echo "CI_OFFSITE_DIR=$SRV/offsite" >> .env
+          # Caddy mounts the Tailscale folder; this runner has no Tailscale.
+          sudo mkdir -p /var/run/tailscale
+
+      - name: docker compose config for every profile combination
+        run: |
+          for profiles in "" "--profile photos" "--profile backup" "--profile photos --profile backup"; do
+            echo "profiles: ${profiles:-none}"
+            docker compose $profiles config --quiet
+          done
+          docker compose -f compose.yaml -f .github/ci/offsite.yaml --profile backup config --quiet
+
+      - name: The checker reads the output of docker compose config
+        run: |
+          docker compose --profile photos --profile backup config --no-interpolate > "$RUNNER_TEMP/resolved.yaml"
+          node bin/home-server.mjs check --file "$RUNNER_TEMP/resolved.yaml" --skip-state --json > "$RUNNER_TEMP/resolved.json" || true
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+            const bad = r.findings.filter((f) => ["compose-syntax", "service-invalid", "port-all-interfaces", "port-public"].includes(f.id));
+            if (r.services.length !== 8 || bad.length) { console.log(JSON.stringify(r, null, 2)); process.exit(1); }
+          ' "$RUNNER_TEMP/resolved.json"
+
+      - name: The checker passes on this folder
+        run: node bin/home-server.mjs check --skip-state
+
+      - name: Caddy and Syncthing start and become healthy
+        run: docker compose up -d --wait --wait-timeout 180 caddy syncthing
+
+      - name: Caddy serves HTTPS; the Syncthing web interface is not reachable before a password is set
+        run: |
+          code="$(curl -sk -o /dev/null -w '%{http_code}' --resolve localhost:443:127.0.0.1 https://localhost/)"
+          echo "photos site: $code"; [ "$code" = 502 ]
+          code="$(curl -sk -o /dev/null -w '%{http_code}' --resolve localhost:8443:127.0.0.1 https://localhost:8443/)"
+          echo "syncthing site: $code"; [ "$code" = 502 ]
+          docker compose exec -T caddy id -u | grep -qx 10443
+
+      - name: The Syncthing user name and password can be set from the command line
+        run: |
+          docker compose exec -T syncthing syncthing cli config gui user set ci-user
+          docker compose exec -T syncthing syncthing cli config gui password set made-up-ci-password
+          docker compose exec -T syncthing syncthing cli config gui user get | grep -qx ci-user
+          sed -i 's/^# SYNCTHING_GUI_ADDRESS=/SYNCTHING_GUI_ADDRESS=/' .env
+          docker compose up -d --wait --wait-timeout 180 syncthing
+          code="$(curl -sk -o /dev/null -w '%{http_code}' --resolve localhost:8443:127.0.0.1 https://localhost:8443/rest/system/version)"
+          echo "syncthing API without login: $code"; [ "$code" = 401 ] || [ "$code" = 403 ]
+
+      - name: Backup with real restic, then the restore test
+        env:
+          COMPOSE: docker compose -f compose.yaml -f .github/ci/offsite.yaml
+        run: |
+          NODE="$(command -v node)"; export NODE
+          sudo --preserve-env=COMPOSE,NODE ./scripts/backup.sh --init
+          sudo --preserve-env=COMPOSE,NODE ./scripts/backup.sh
+          sudo --preserve-env=COMPOSE,NODE ./scripts/restore-test.sh
+          node bin/home-server.mjs check --json > "$RUNNER_TEMP/after.json" || true
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+            const ids = r.findings.map((f) => f.id);
+            for (const id of ["backup-never-run", "restore-never-tested", "backup-old", "restore-test-old"]) if (ids.includes(id)) process.exit(1);
+          ' "$RUNNER_TEMP/after.json"
+
+      - name: An unmounted backup disk stops the backup
+        env:
+          COMPOSE: docker compose -f compose.yaml -f .github/ci/offsite.yaml
+        run: |
+          NODE="$(command -v node)"; export NODE
+          rm "$SRV/disk/.home-server-backup-disk"
+          if sudo --preserve-env=COMPOSE,NODE ./scripts/backup.sh; then exit 1; fi
+
+      - name: Logs
+        if: always()
+        run: docker compose --profile backup logs --no-color || true
+
+      - name: Stop
+        if: always()
+        run: docker compose --profile photos --profile backup down || true

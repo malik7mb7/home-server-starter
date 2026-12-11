@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+
+# Secrets: never commit these
+.env
+.env.*
+!.env.example
+secrets/
+*.pem
+*.key
+
+# Server state: backup times, canary file, logs, restore tests
+state/
+restore-test/
+
+# Build and test output
+dist/
+build/
+coverage/
+*.log
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json

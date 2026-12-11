@@ -1,0 +1,16 @@
+# Caddy serves every site over HTTPS.
+# For a name that ends in .ts.net, Caddy asks Tailscale on this computer for the
+# certificate (HTTPS must be turned on in the Tailscale admin console).
+# For "localhost", Caddy makes its own local certificate.
+
+# Photos (Immich). Immich must have a whole host name, not a sub-path.
+{$SERVER_NAME} {
+	reverse_proxy immich-server:2283
+}
+
+# Syncthing web interface. Set a user name and password in it on first use.
+{$SERVER_NAME}:8443 {
+	reverse_proxy syncthing:8384 {
+		header_up Host {upstream_hostport}
+	}
+}

@@ -1,0 +1,10 @@
+# CI only: an "off-site" repository in a local folder, so that the copy, the check
+# and the restore test of the off-site job run against a real restic repository.
+services:
+  backup-offsite:
+    volumes:
+      - type: bind
+        source: ${CI_OFFSITE_DIR:?set CI_OFFSITE_DIR}
+        target: /offsite
+        bind:
+          create_host_path: false

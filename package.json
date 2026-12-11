@@ -1,0 +1,37 @@
+{
+  "name": "home-server-starter",
+  "version": "0.1.0",
+  "description": "Turn an old computer into a private home server for photos and files: no ports open to the internet, tested restores, and an offline config checker.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "author": "malik7mb7",
+  "homepage": "https://github.com/malik7mb7/home-server-starter#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/malik7mb7/home-server-starter.git"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test",
+    "check": "node bin/home-server.mjs check",
+    "readme:check": "node scripts/readme-check.mjs README.md"
+  },
+  "bin": {
+    "home-server": "bin/home-server.mjs"
+  },
+  "keywords": [
+    "home-server",
+    "self-hosted",
+    "docker-compose",
+    "tailscale",
+    "restic",
+    "immich",
+    "syncthing",
+    "caddy",
+    "backup",
+    "3-2-1"
+  ]
+}
