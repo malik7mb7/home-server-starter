@@ -18,6 +18,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Checker: reads override files, `COMPOSE_FILE` and shell variables the way Compose does; new rules `compose-override`, `compose-several-files`, `compose-include`, `compose-extends`, `env-from-shell`, `protection-off`, `tailscale-socket`, `tailscale-socket-file`, `secret-default`, `one-shot`, `one-shot-invalid` and `backup-offsite-sftp`.
 - `.github/workflows/server.yml`: runs `docker compose config` for every profile, starts Caddy and Syncthing, and runs a real backup and restore test on GitHub Actions.
 
+- `scripts/syncthing-password.sh`: sets the Syncthing web interface login with `syncthing generate`, reading the password without showing it.
+
 ### Changed
 
 - Caddy runs as user 10443, with `TS_PERMIT_CERT_UID` in Tailscale; its data is in folders on disk, and it mounts the folder `/var/run/tailscale`.
@@ -28,3 +30,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `init` writes `.env` in one step, refuses duplicate keys, and accepts Tailscale IPv6 addresses in brackets.
 - The `.gitignore` check honours `!` lines.
 - The off-site example is a restic rest-server with `--append-only`, not SFTP.
+
+### Fixed
+
+- The setup guide's `syncthing cli config gui ...` commands fail in the official image, because `STGUIADDRESS` is set there and the CLI then asks for `--gui-address` and `--gui-apikey`. Replaced by `scripts/syncthing-password.sh`. Found by the Server workflow.
+- `scripts/restore-test.sh` counted only the top level of each source folder: `restic ls` lists subfolders only with `--recursive`.
+- `scripts/restore-test.sh` tested only the first source folder: `docker compose run` read the rest of the loop's input. The scripts now give it no standard input.
+- The restore test accepts up to 2 missing files as well as up to 10%, because Syncthing's database files change during a backup; a source with files that comes back empty always fails.

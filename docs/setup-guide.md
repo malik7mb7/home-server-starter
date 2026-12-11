@@ -139,11 +139,12 @@ Immich's database and Redis are on an internal network: they have no route to th
 Its web interface is not reachable at first: it listens only inside its container, so that nobody can use it before it has a password. Set a user name and a password from the command line:
 
 ```sh
-docker compose exec syncthing syncthing cli config gui user set YOUR-NAME
-docker compose exec syncthing syncthing cli config gui password set 'A-LONG-PASSWORD'
+./scripts/syncthing-password.sh YOUR-NAME
 ```
 
-Then make the web interface reachable through Caddy: in `.env`, remove the `#` before `SYNCTHING_GUI_ADDRESS=0.0.0.0:8384`, and run `docker compose up -d syncthing`. Open `https://<server-name>:8443` and sign in.
+It asks for the password without showing it (at least 12 characters), stops Syncthing, writes the user name and a hash of the password into Syncthing's settings with `syncthing generate`, and starts Syncthing again. The password never appears on a command line or in a log.
+
+Then make the web interface reachable through Caddy: in `.env`, remove the `#` before `SYNCTHING_GUI_ADDRESS=0.0.0.0:8384`, and run `docker compose up -d syncthing`. Open `https://<server-name>:8443` and sign in. To change the password later, run the script again.
 
 Then keep Syncthing inside your tailnet. In **Actions > Settings > Connections**, turn off:
 

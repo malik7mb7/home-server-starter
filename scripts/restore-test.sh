@@ -6,7 +6,8 @@
 #   2. restores the canary file of the latest snapshot into restore-test/ and
 #      compares it with state/canary.txt, which backup.sh wrote for that snapshot,
 #   3. for each source folder: compares the number of files in the snapshot with
-#      the number backup.sh counted, then restores one file and checks its size.
+#      the number backup.sh counted (restic ls --recursive), then restores one
+#      file and checks its size.
 # Only when every step passes does it write state/last-restore-test.
 #
 # The restored files are small and go to restore-test/. For the yearly full
@@ -34,7 +35,9 @@ fail() { log "FAILED: $*"; exit 1; }
 restic_in() {
   service="$1"
   shift
-  $COMPOSE --profile backup run --rm --no-deps -T "$service" "$@"
+  # "docker compose run" keeps standard input open for the container and reads
+  # it, so give it none: otherwise it eats the input of a "while read" loop.
+  $COMPOSE --profile backup run --rm --no-deps -T "$service" "$@" </dev/null
 }
 
 test_repo() {
@@ -55,14 +58,21 @@ test_repo() {
   grep '^source ' state/backup-counts > "restore-test/$stamp-sources.txt" || true
   while read -r _ name counted; do
     list="restore-test/$stamp-$name.json"
-    restic_in "$service" ls --json --host home-server latest "/source/$name" > "$list" || fail "$label: cannot list /source/$name"
+    restic_in "$service" ls --json --recursive --host home-server latest "/source/$name" > "$list" || fail "$label: cannot list /source/$name"
     info="$($NODE scripts/snapshot-files.mjs "/source/$name" < "$list")" || fail "$label: cannot read the list of /source/$name"
     found="$(printf '%s\n' "$info" | sed -n 1p)"
     size="$(printf '%s\n' "$info" | sed -n 2p)"
     path="$(printf '%s\n' "$info" | sed -n 3p)"
-    # Files may change while the backup runs, so 10% fewer is accepted.
-    [ $((found * 10)) -ge $((counted * 9)) ] \
-      || fail "$label: the snapshot has $found files in /source/$name, but backup.sh counted $counted"
+    # Files may change while the backup runs (Syncthing's own database files do),
+    # so up to 10% fewer, or up to 2 fewer, is accepted. A source with files must
+    # never come back empty.
+    missing=$((counted - found))
+    if [ "$counted" -gt 0 ] && [ "$found" -eq 0 ]; then
+      fail "$label: the snapshot has no files in /source/$name, but backup.sh counted $counted"
+    fi
+    if [ $((found * 10)) -lt $((counted * 9)) ] && [ "$missing" -gt 2 ]; then
+      fail "$label: the snapshot has $found files in /source/$name, but backup.sh counted $counted"
+    fi
     if [ "$counted" -eq 0 ]; then
       log "$label: /source/$name is empty on purpose; nothing to restore"
       continue

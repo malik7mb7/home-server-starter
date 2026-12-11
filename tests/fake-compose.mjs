@@ -3,6 +3,16 @@
 // used by the script tests. It imitates the few restic commands the scripts call,
 // with plain folders as repositories. Nothing here talks to Docker or the network.
 //
+// Like the real tools:
+//   - it reads all of its standard input, as "docker compose run" does (it keeps
+//     stdin open for the container), so a script that calls it inside a
+//     "while read" loop loses the rest of the loop's input;
+//   - "ls" lists only the direct entries of a folder unless --recursive is given,
+//     as restic 0.20.0 does;
+//   - "stop", "up" and "run ... syncthing generate" are recorded for
+//     scripts/syncthing-password.sh; FAKE_GENERATE gets the generate arguments and
+//     the standard input it was given.
+//
 // Environment:
 //   FAKE_REPO_LOCAL, FAKE_REPO_OFFSITE  folders that act as repositories
 //   FAKE_SOURCES                        "name=folder;name=folder": what /source/<name> holds
@@ -10,16 +20,38 @@
 //   FAKE_FAIL                           "service:command" that should fail
 //   FAKE_CORRUPT                        "1" to restore damaged files
 //   FAKE_DROP                           a source name whose files a backup leaves out
+//   FAKE_GENERATE                       file for "syncthing generate" calls
 
-import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+
+let stdin = "";
+try {
+  stdin = readFileSync(0, "utf8");
+} catch {
+  // no standard input
+}
 
 const argv = process.argv.slice(2);
 const runAt = argv.indexOf("run");
+for (const verb of ["stop", "up"]) {
+  if (runAt === -1 && argv.includes(verb)) {
+    if (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, `compose ${argv.slice(argv.indexOf(verb)).join(" ")}\n`);
+    if (process.env.FAKE_FAIL === `compose:${verb}`) process.exit(1);
+    process.exit(0);
+  }
+}
+if (runAt === -1) process.exit(1);
 const rest = argv.slice(runAt + 1).filter((a) => !["--rm", "--no-deps", "-T"].includes(a));
 const [service, command, ...args] = rest;
 if (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, `${service} ${command} ${args.join(" ")}\n`);
 if (process.env.FAKE_FAIL === `${service}:${command}`) process.exit(1);
+
+if (service === "syncthing") {
+  if (command !== "generate" || !process.env.FAKE_GENERATE) process.exit(1);
+  writeFileSync(process.env.FAKE_GENERATE, JSON.stringify({ args, stdin }));
+  process.exit(0);
+}
 
 const repo = service === "backup" ? process.env.FAKE_REPO_LOCAL : process.env.FAKE_REPO_OFFSITE;
 if (!repo) process.exit(1);
@@ -85,7 +117,11 @@ switch (command) {
     const lines = [JSON.stringify({ struct_type: "snapshot", message_type: "snapshot" })];
     const base = join(snap, folder);
     if (existsSync(base)) {
-      for (const n of walk(base, folder, [])) lines.push(JSON.stringify({ ...n, struct_type: "node", message_type: "node" }));
+      const depth = folder.split("/").length;
+      for (const n of walk(base, folder, [])) {
+        if (!args.includes("--recursive") && n.path.split("/").length > depth + 1) continue;
+        lines.push(JSON.stringify({ ...n, struct_type: "node", message_type: "node" }));
+      }
     }
     process.stdout.write(lines.join("\n") + "\n");
     break;

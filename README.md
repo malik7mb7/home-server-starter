@@ -13,7 +13,7 @@ Many home server guides open ports on the router, use `latest` images, and keep 
 - **Backups that are proven.** restic keeps a copy on a second disk and an append-only copy in another place (3-2-1). A restore test restores real files and compares them with the originals. A backup stops if a disk is not mounted, instead of saving an empty folder.
 - **A checker that runs before anything starts.** `node bin/home-server.mjs check` reads the Compose files, `.env`, secrets, `.gitignore` and the Caddyfile, and reports open ports, moving image tags, weak secrets and missing backups. It has no dependencies and connects to nothing.
 
-> **Status:** version 0.1.0. **Not yet run on a real home server.** Docker is not used by the local tests: the Compose stack, Caddy, Syncthing, Immich and real restic run only in the [Server workflow](.github/workflows/server.yml) on GitHub Actions, and that workflow has not run yet. Read [Limits](#limits) before you rely on it.
+> **Status:** version 0.1.0. **Not yet run on a real home server.** Docker is not used by the local tests: the Compose stack, Caddy, Syncthing, Immich and real restic run only in the [Server workflow](.github/workflows/server.yml) on GitHub Actions. That workflow has run once: `docker compose config` passed, and Caddy and Syncthing started and became healthy; the real backup and restore test has not run yet. Read [Limits](#limits) before you rely on it.
 
 ## Requirements
 
@@ -282,7 +282,7 @@ Immich serves `https://<server-name>`. The Syncthing web interface serves `https
 - **Exact image versions.** No `latest`. The Valkey and PostgreSQL images are also pinned by digest, as in Immich's Compose file.
 - **Fewer privileges.** Every service has `no-new-privileges:true`. Caddy runs as a fixed non-root user that Tailscale allows to fetch certificates only (`TS_PERMIT_CERT_UID`). Caddy and restic run with a read-only file system and `cap_drop: ALL`, and add back only the capabilities they need. Every service that starts as root says why in `x-root-reason`.
 - **Internal network for the database.** Immich's PostgreSQL and Valkey are on an `internal: true` network, with no route to the internet.
-- **Syncthing kept private.** Its web interface listens only inside its container until you have set a password, and the guide turns off global discovery, relays, NAT traversal and local discovery.
+- **Syncthing kept private.** Its web interface listens only inside its container until you have set a password with `scripts/syncthing-password.sh`, which reads the password without showing it and never puts it on a command line. The guide also turns off global discovery, relays, NAT traversal and local discovery.
 - **Visible to `docker inspect`.** Environment variables such as `DB_PASSWORD` can be read by anyone who can run `docker`. Keep the `docker` group empty. The restic password is a Compose secret and is not shown there.
 - **Health checks and restarts.** Every long-running service has a health check (Immich uses the one in its image) and `restart: unless-stopped`.
 
@@ -351,7 +351,7 @@ Then the backups cannot be read by anyone. restic has no way to recover it. Keep
 
 ## Limits
 
-- **Not yet run on a real home server, and not yet run in Docker.** The [Server workflow](.github/workflows/server.yml) is written to run `docker compose config` for every profile, start Caddy and Syncthing, and run a real restic backup and restore test, but it has not run yet. Immich, Caddy's Tailscale certificates and a real rest-server are not covered by it.
+- **Not yet run on a real home server.** The [Server workflow](.github/workflows/server.yml) runs `docker compose config` for every profile, starts Caddy and Syncthing, sets the Syncthing login, and runs a real restic backup and restore test. In its only run so far, the steps up to Caddy and Syncthing passed; it stopped at the Syncthing login step, which has been fixed since, so the login, backup and restore steps have not passed in Docker yet. Immich, Caddy's Tailscale certificates and a real rest-server are not covered by it.
 - **The local tests use a stand-in for Docker.** `scripts/backup.sh` and `scripts/restore-test.sh` are tested against [tests/fake-compose.mjs](tests/fake-compose.mjs), which imitates the few restic commands the scripts call, with plain folders as repositories.
 - **The checker reads files, not the running system.** It cannot see a port opened by another program, a container started by hand, or a router setting.
 - **Linux servers only.** Windows and macOS servers are not covered. The file permission checks run on Linux and macOS only.

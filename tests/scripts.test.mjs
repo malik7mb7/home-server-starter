@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT, templateProject, goodEnv, TEST_SECRET } from "./helpers.mjs";
 
@@ -22,7 +22,7 @@ function setup(t, extraEnv = {}) {
   const dir = templateProject(t);
   for (const f of ["bin", "src", "package.json"]) cpSync(join(ROOT, f), join(dir, f), { recursive: true });
   mkdirSync(join(dir, "scripts"));
-  for (const f of ["backup.sh", "restore-test.sh", "snapshot-files.mjs"]) cpSync(join(ROOT, "scripts", f), join(dir, "scripts", f));
+  for (const f of ["backup.sh", "restore-test.sh", "snapshot-files.mjs", "syncthing-password.sh"]) cpSync(join(ROOT, "scripts", f), join(dir, "scripts", f));
   const p = (...parts) => slash(join(dir, ...parts));
   mkdirSync(join(dir, "data", "sync", "Documents"), { recursive: true });
   writeFileSync(join(dir, "data", "sync", "Documents", "letter one.txt"), "a made-up letter\n");
@@ -41,10 +41,11 @@ function setup(t, extraEnv = {}) {
   writeFileSync(join(dir, "secrets", "restic_password"), `${TEST_SECRET}\n`);
   const repos = { local: p("disk", "restic"), offsite: p("offsite-repo") };
   const log = join(dir, "calls.log");
-  const run = (script, extra = {}, args = []) =>
+  const run = (script, extra = {}, args = [], input = "") =>
     spawnSync("sh", [join("scripts", script), ...args], {
       cwd: dir,
       encoding: "utf8",
+      input,
       env: {
         ...process.env,
         COMPOSE: `node ${slash(join(ROOT, "tests", "fake-compose.mjs"))}`,
@@ -84,6 +85,8 @@ test("first backup with --init, then the restore test: both repositories, in the
 
   const r = run("restore-test.sh");
   assert.equal(r.status, 0, r.stdout + r.stderr);
+  // Both sources are tested (the compose stand-in reads stdin, as "docker compose run"
+  // does), and the file in a subfolder is counted (ls --recursive, as restic needs).
   assert.match(r.stdout, /local: \/source\/syncthing: 2 files in the snapshot; one restored and checked/);
   assert.match(r.stdout, /local: \/source\/photos: 1 files in the snapshot; one restored and checked/);
   assert.match(r.stdout, /offsite: restore test passed/);
@@ -187,8 +190,22 @@ test("a snapshot with far fewer files than were counted fails the restore test",
   assert.equal(b.status, 0, b.stdout + b.stderr);
   const r = run("restore-test.sh");
   assert.equal(r.status, 1);
-  assert.match(r.stdout, /FAILED: local: the snapshot has 0 files in \/source\/syncthing, but backup\.sh counted 2/);
+  assert.match(r.stdout, /FAILED: local: the snapshot has no files in \/source\/syncthing, but backup\.sh counted 2/);
   assert.ok(!existsSync(join(dir, "state", "last-restore-test")));
+});
+
+test("a few files missing from the snapshot are accepted; more than 10% and more than 2 are not", { skip }, (t) => {
+  for (const [removed, ok] of [[2, true], [3, false]]) {
+    const { dir, run } = setup(t, { BACKUP_REPO_OFFSITE: "" });
+    for (let i = 1; i <= 8; i++) writeFileSync(join(dir, "data", "sync", `made-up-${i}.txt`), `file ${i}\n`);
+    assert.equal(run("backup.sh", {}, ["--init"]).status, 0);
+    const snaps = join(dir, "disk", "restic", "snapshots");
+    const [id] = readdirSync(snaps);
+    for (let i = 1; i <= removed; i++) rmSync(join(snaps, id, "source", "syncthing", `made-up-${i}.txt`));
+    const r = run("restore-test.sh");
+    assert.equal(r.status, ok ? 0 : 1, `${removed} removed: ${r.stdout}${r.stderr}`);
+    if (!ok) assert.match(r.stdout, /the snapshot has 7 files in \/source\/syncthing, but backup\.sh counted 10/);
+  }
 });
 
 test("a canary newer than the latest snapshot fails the test", { skip }, (t) => {
@@ -226,4 +243,49 @@ test("missing .env, password or earlier backup stop the scripts before anything 
   const d = setup(t);
   assert.equal(d.run("backup.sh", {}, ["--wrong"]).status, 2);
   assert.deepEqual([...a.calls(), ...b.calls(), ...c.calls(), ...d.calls()], []);
+});
+
+test("syncthing-password.sh sets the login with syncthing generate, password on stdin only", { skip }, (t) => {
+  const { dir, run, calls } = setup(t);
+  const gen = join(dir, "generate.json");
+  const password = "made-up-password-for-tests";
+  const r = run("syncthing-password.sh", { FAKE_GENERATE: gen }, ["ci-user"], `${password}\n`);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(calls(), [
+    "compose stop syncthing",
+    "syncthing generate --gui-user ci-user --gui-password -",
+    "compose up -d syncthing",
+  ]);
+  assert.deepEqual(JSON.parse(readFileSync(gen, "utf8")), {
+    args: ["--gui-user", "ci-user", "--gui-password", "-"],
+    stdin: `${password}\n`,
+  });
+  assert.ok(!(r.stdout + r.stderr).includes(password), "the password is never printed");
+  assert.match(r.stdout, /asks for user ci-user/);
+});
+
+test("syncthing-password.sh refuses a short password, a bad user name, and stops on errors", { skip }, (t) => {
+  const { dir, run, calls } = setup(t);
+  const gen = join(dir, "generate.json");
+  const short = run("syncthing-password.sh", { FAKE_GENERATE: gen }, ["ci-user"], "short\n");
+  assert.equal(short.status, 1);
+  assert.match(short.stderr, /at least 12 characters; nothing was changed/);
+  assert.deepEqual(calls(), []);
+  assert.equal(run("syncthing-password.sh", {}, [], "").status, 2);
+  assert.equal(run("syncthing-password.sh", {}, ["a", "b"], "").status, 2);
+  const bad = run("syncthing-password.sh", {}, ["bad name"], "made-up-password-123\n");
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /only letters, digits/);
+  assert.equal(run("syncthing-password.sh", {}, ["--gui-user"], "made-up-password-123\n").status, 1);
+  assert.deepEqual(calls(), []);
+  // generate fails: Syncthing is not started with an unknown state, and the user is told how to start it.
+  const failed = run("syncthing-password.sh", { FAKE_FAIL: "syncthing:generate", FAKE_GENERATE: gen }, ["ci-user"], "made-up-password-123\n");
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /could not set the password; start Syncthing again with: docker compose up -d syncthing/);
+  assert.deepEqual(calls(), ["compose stop syncthing", "syncthing generate --gui-user ci-user --gui-password -"]);
+  // stop fails: nothing else runs.
+  const { run: run2, calls: calls2 } = setup(t);
+  const stop = run2("syncthing-password.sh", { FAKE_FAIL: "compose:stop" }, ["ci-user"], "made-up-password-123\n");
+  assert.equal(stop.status, 1);
+  assert.deepEqual(calls2(), ["compose stop syncthing"]);
 });

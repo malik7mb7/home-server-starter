@@ -48,7 +48,9 @@ fail() { log "FAILED: $*"; exit 1; }
 restic_in() {
   service="$1"
   shift
-  $COMPOSE --profile backup run --rm --no-deps -T "$service" "$@"
+  # "docker compose run" keeps standard input open for the container and reads
+  # it, so give it none: otherwise it eats the input of a "while read" loop.
+  $COMPOSE --profile backup run --rm --no-deps -T "$service" "$@" </dev/null
 }
 
 mkdir -p state restore-test

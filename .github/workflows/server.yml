@@ -88,13 +88,19 @@ jobs:
 
       - name: The Syncthing user name and password can be set from the command line
         run: |
-          docker compose exec -T syncthing syncthing cli config gui user set ci-user
-          docker compose exec -T syncthing syncthing cli config gui password set made-up-ci-password
-          docker compose exec -T syncthing syncthing cli config gui user get | grep -qx ci-user
+          # A random password for this run only. It is masked, and it reaches the
+          # tools only on standard input, never on a command line.
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          printf '%s\n' "$password" | ./scripts/syncthing-password.sh ci-user
+          grep -q '<user>ci-user</user>' "$SRV/syncthing/config/config.xml"
+          if grep -q "$password" "$SRV/syncthing/config/config.xml"; then echo "the password is stored in plain text"; exit 1; fi
           sed -i 's/^# SYNCTHING_GUI_ADDRESS=/SYNCTHING_GUI_ADDRESS=/' .env
           docker compose up -d --wait --wait-timeout 180 syncthing
           code="$(curl -sk -o /dev/null -w '%{http_code}' --resolve localhost:8443:127.0.0.1 https://localhost:8443/rest/system/version)"
           echo "syncthing API without login: $code"; [ "$code" = 401 ] || [ "$code" = 403 ]
+          code="$(printf 'user = "ci-user:%s"\n' "$password" | curl -sk -K - -o /dev/null -w '%{http_code}' --resolve localhost:8443:127.0.0.1 https://localhost:8443/rest/system/version)"
+          echo "syncthing API with the new login: $code"; [ "$code" = 200 ]
 
       - name: Backup with real restic, then the restore test
         env:

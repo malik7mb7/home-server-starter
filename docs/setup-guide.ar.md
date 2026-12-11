@@ -141,11 +141,12 @@ docker compose ps                          # يجب أن تصبح كل خدمة 
 لا يمكن الوصول إلى واجهته في البداية: فهي لا تستمع إلا داخل حاويتها، كي لا يستخدمها أحد قبل تعيين كلمة مرور لها. عيّن اسم مستخدم وكلمة مرور من سطر الأوامر:
 
 ```sh
-docker compose exec syncthing syncthing cli config gui user set YOUR-NAME
-docker compose exec syncthing syncthing cli config gui password set 'A-LONG-PASSWORD'
+./scripts/syncthing-password.sh YOUR-NAME
 ```
 
-ثم اجعل الواجهة متاحة عبر Caddy: في `.env` احذف علامة `#` قبل `SYNCTHING_GUI_ADDRESS=0.0.0.0:8384`، ونفّذ `docker compose up -d syncthing`. افتح `https://<server-name>:8443` وسجّل الدخول.
+يطلب السكربت كلمة المرور دون إظهارها (12 حرفاً على الأقل)، ثم يوقف Syncthing، ويكتب اسم المستخدم وبصمة (hash) كلمة المرور في إعدادات Syncthing بالأمر `syncthing generate`، ثم يشغّله من جديد. ولا تظهر كلمة المرور في أي سطر أوامر ولا في أي سجل.
+
+ثم اجعل الواجهة متاحة عبر Caddy: في `.env` احذف علامة `#` قبل `SYNCTHING_GUI_ADDRESS=0.0.0.0:8384`، ونفّذ `docker compose up -d syncthing`. افتح `https://<server-name>:8443` وسجّل الدخول. ولتغيير كلمة المرور لاحقاً، شغّل السكربت مرة أخرى.
 
 ثم أبقِ Syncthing داخل شبكتك في Tailscale. في **Actions > Settings > Connections** أوقف:
 
