@@ -37,3 +37,4 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `scripts/restore-test.sh` counted only the top level of each source folder: `restic ls` lists subfolders only with `--recursive`.
 - `scripts/restore-test.sh` tested only the first source folder: `docker compose run` read the rest of the loop's input. The scripts now give it no standard input.
 - The restore test accepts up to 2 missing files as well as up to 10%, because Syncthing's database files change during a backup; a source with files that comes back empty always fails.
+- Server workflow: the Syncthing login is now proven the way the web page signs in (`/rest/noauth/auth/password`, then the session cookie and the `X-CSRF-Token-<id>` header). Basic auth alone is refused on `/rest` with "CSRF Error" (403). Syncthing behind Caddy was not affected: with `SYNCTHING_GUI_ADDRESS=0.0.0.0:8384`, Syncthing skips its host check.

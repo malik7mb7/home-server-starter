@@ -97,10 +97,29 @@ jobs:
           if grep -q "$password" "$SRV/syncthing/config/config.xml"; then echo "the password is stored in plain text"; exit 1; fi
           sed -i 's/^# SYNCTHING_GUI_ADDRESS=/SYNCTHING_GUI_ADDRESS=/' .env
           docker compose up -d --wait --wait-timeout 180 syncthing
-          code="$(curl -sk -o /dev/null -w '%{http_code}' --resolve localhost:8443:127.0.0.1 https://localhost:8443/rest/system/version)"
-          echo "syncthing API without login: $code"; [ "$code" = 401 ] || [ "$code" = 403 ]
-          code="$(printf 'user = "ci-user:%s"\n' "$password" | curl -sk -K - -o /dev/null -w '%{http_code}' --resolve localhost:8443:127.0.0.1 https://localhost:8443/rest/system/version)"
-          echo "syncthing API with the new login: $code"; [ "$code" = 200 ]
+          # Sign in through Caddy the way the web interface does (Syncthing v2.2.0,
+          # lib/api): the page "/" sets a CSRF cookie; POST /rest/noauth/auth/password
+          # gives a session cookie; every other /rest call needs the session and the
+          # header X-CSRF-Token-<id> with the cookie's value. (Basic auth alone is
+          # refused on /rest with "CSRF Error", 403.) Cookies stay in a private file.
+          umask 077
+          jar="$RUNNER_TEMP/syncthing-cookies"
+          st() { curl -sk --resolve localhost:8443:127.0.0.1 -b "$jar" -c "$jar" "$@"; }
+          code="$(st -o /dev/null -w '%{http_code}' https://localhost:8443/rest/system/version)"
+          echo "syncthing API without login: $code"; [ "$code" = 403 ]
+          code="$(st -o /dev/null -w '%{http_code}' https://localhost:8443/)"
+          echo "syncthing login page: $code"; [ "$code" = 200 ]
+          csrf_name="$(awk '$6 ~ /^CSRF-Token-/ { print $6 }' "$jar" | head -n 1)"
+          [ -n "$csrf_name" ]
+          code="$(printf '{"username":"ci-user","password":"wrong-made-up-password"}' | st -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data-binary @- https://localhost:8443/rest/noauth/auth/password)"
+          echo "syncthing sign-in with a wrong password: $code"; [ "$code" = 403 ]
+          code="$(printf '{"username":"ci-user","password":"%s"}' "$password" | st -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data-binary @- https://localhost:8443/rest/noauth/auth/password)"
+          echo "syncthing sign-in with the new password: $code"; [ "$code" = 204 ]
+          # The CSRF token goes in a header read from a file, so it is not on a command line.
+          awk -v n="$csrf_name" '$6 == n { print "X-" n ": " $7 }' "$jar" > "$RUNNER_TEMP/syncthing-header"
+          code="$(st -o /dev/null -w '%{http_code}' -H "@$RUNNER_TEMP/syncthing-header" https://localhost:8443/rest/system/version)"
+          echo "syncthing API after sign-in: $code"; [ "$code" = 200 ]
+          rm -f "$jar" "$RUNNER_TEMP/syncthing-header"
 
       - name: Backup with real restic, then the restore test
         env:

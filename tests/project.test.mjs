@@ -8,6 +8,8 @@ import { runChecks, discoverFiles, gitIgnores } from "../src/check.mjs";
 import { preflight, countFiles } from "../src/preflight.mjs";
 import { snapshotFiles } from "../scripts/snapshot-files.mjs";
 import { main } from "../bin/home-server.mjs";
+import { parseYaml } from "../src/yaml.mjs";
+import { ROOT } from "./helpers.mjs";
 import { project, templateProject, goodEnv, byId, TEST_SECRET } from "./helpers.mjs";
 
 const svc = (extra = "") => [
@@ -192,4 +194,30 @@ test("snapshot file list: counts the files of one folder and names the first", (
   ].join("\n");
   assert.deepEqual(snapshotFiles(text, "/source/syncthing"), { count: 2, size: "12", path: "/source/syncthing/a b.txt" });
   assert.deepEqual(snapshotFiles(text, "/source/photos"), { count: 0, size: "", path: "" });
+});
+
+test("Server workflow: the Syncthing login is set and proven the ways Syncthing v2 supports", () => {
+  const wf = parseYaml(readFileSync(join(ROOT, ".github", "workflows", "server.yml"), "utf8"));
+  const steps = wf.jobs.docker.steps;
+  const step = steps.find((s) => /Syncthing user name and password/.test(s.name ?? ""));
+  assert.ok(step, "the Syncthing login step exists");
+  const run = step.run;
+  // "syncthing cli" needs --gui-apikey in the official image (STGUIADDRESS is set there).
+  assert.doesNotMatch(run, /syncthing cli/);
+  assert.match(run, /\| \.\/scripts\/syncthing-password\.sh ci-user/);
+  assert.match(run, /::add-mask::\$password/);
+  // Basic auth is refused on /rest without a CSRF token: sign in like the web page does.
+  assert.match(run, /https:\/\/localhost:8443\/rest\/noauth\/auth\/password/);
+  assert.match(run, /CSRF-Token-/);
+  assert.match(run, /-H "@\$RUNNER_TEMP\/syncthing-header"/);
+  assert.match(run, /\[ "\$code" = 200 \]/);
+  // The password reaches commands only on standard input.
+  for (const line of run.split("\n")) {
+    if (line.includes("$password") && !/::add-mask::|grep -q "\$password"/.test(line)) {
+      assert.match(line, /^\s*(code="\$\()?printf '[^']*' "\$password" \|/, line);
+    }
+  }
+  // Later steps run the real scripts as root, with the CI off-site repository.
+  const names = steps.map((s) => s.name ?? "");
+  assert.ok(names.indexOf("Backup with real restic, then the restore test") > names.indexOf(step.name));
 });

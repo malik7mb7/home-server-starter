@@ -8,7 +8,9 @@
 	reverse_proxy immich-server:2283
 }
 
-# Syncthing web interface. Set a user name and password in it on first use.
+# Syncthing web interface. Set its user name and password first with
+# scripts/syncthing-password.sh; until then it listens only inside its container.
+# Syncthing's own sign-in page, session cookie and CSRF token work through this proxy.
 {$SERVER_NAME}:8443 {
 	reverse_proxy syncthing:8384 {
 		header_up Host {upstream_hostport}
